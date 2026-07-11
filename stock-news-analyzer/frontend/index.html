@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stock News Analyzer</title>
+  <meta name="description" content="Free, self-hosted stock news aggregator with analytics dashboard. Scrapes up to 2 years of headlines for any ticker." />
+
+  <!-- Google Fonts: Inter for UI, JetBrains Mono for ticker -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+
+  <!-- Plotly for interactive charts -->
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+
+  <style>
+    /* ===== Reset & base ===== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-deep: #06080f;
+      --bg-base: #0a0e1a;
+      --bg-surface: rgba(15, 20, 38, 0.65);
+      --bg-card: rgba(18, 24, 46, 0.55);
+      --bg-input: rgba(10, 14, 28, 0.8);
+      --border-subtle: rgba(99, 120, 180, 0.12);
+      --border-hover: rgba(99, 120, 180, 0.25);
+      --border-focus: rgba(100, 180, 255, 0.5);
+      --text-primary: #e8ecf4;
+      --text-secondary: #8b95b0;
+      --text-muted: #5a6580;
+      --accent-start: #6366f1;
+      --accent-mid: #818cf8;
+      --accent-end: #38bdf8;
+      --accent-glow: rgba(99, 102, 241, 0.25);
+      --green: #34d399;
+      --green-bg: rgba(52, 211, 153, 0.1);
+      --amber: #fbbf24;
+      --red: #f87171;
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 24px;
+      --shadow-card: 0 4px 24px rgba(0,0,0,0.3), 0 1px 3px rgba(0,0,0,0.15);
+      --shadow-glow: 0 0 40px var(--accent-glow);
+      --transition-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+      --transition-smooth: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      --transition-spring: 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-deep);
+      color: var(--text-primary);
+      min-height: 100vh;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* ===== Animated background mesh ===== */
+    .bg-mesh {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .bg-mesh::before,
+    .bg-mesh::after {
+      content: '';
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(120px);
+      opacity: 0.35;
+      animation: float 20s ease-in-out infinite;
+    }
+    .bg-mesh::before {
+      width: 600px; height: 600px;
+      background: radial-gradient(circle, var(--accent-start) 0%, transparent 70%);
+      top: -15%; left: -10%;
+    }
+    .bg-mesh::after {
+      width: 500px; height: 500px;
+      background: radial-gradient(circle, var(--accent-end) 0%, transparent 70%);
+      bottom: -20%; right: -10%;
+      animation-delay: -10s;
+      animation-direction: reverse;
+    }
+    .bg-orb {
+      position: absolute;
+      width: 350px; height: 350px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(129, 140, 248, 0.2) 0%, transparent 70%);
+      filter: blur(100px);
+      top: 40%; left: 50%;
+      transform: translate(-50%, -50%);
+      animation: float 25s ease-in-out infinite;
+      animation-delay: -5s;
+    }
+    /* Subtle grid overlay */
+    .bg-grid {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(99, 120, 180, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(99, 120, 180, 0.03) 1px, transparent 1px);
+      background-size: 60px 60px;
+      mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, black 40%, transparent 100%);
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      25% { transform: translate(30px, -40px) scale(1.05); }
+      50% { transform: translate(-20px, 30px) scale(0.95); }
+      75% { transform: translate(40px, 20px) scale(1.02); }
+    }
+
+    /* ===== Layout ===== */
+    .app {
+      position: relative;
+      z-index: 1;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 2.5rem 1.5rem 3rem;
+    }
+
+    /* ===== Header ===== */
+    .header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+    .header-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 56px; height: 56px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+      font-size: 1.6rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 0 30px var(--accent-glow), 0 4px 12px rgba(0,0,0,0.3);
+      animation: icon-pulse 3s ease-in-out infinite;
+    }
+    @keyframes icon-pulse {
+      0%, 100% { box-shadow: 0 0 30px var(--accent-glow), 0 4px 12px rgba(0,0,0,0.3); }
+      50% { box-shadow: 0 0 50px var(--accent-glow), 0 6px 20px rgba(0,0,0,0.3); }
+    }
+    .header h1 {
+      font-size: 2rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, var(--text-primary) 0%, var(--text-secondary) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .header p {
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+      line-height: 1.6;
+      margin-top: 0.5rem;
+      max-width: 520px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    /* ===== Glass panel ===== */
+    .glass {
+      background: var(--bg-surface);
+      backdrop-filter: blur(24px) saturate(1.2);
+      -webkit-backdrop-filter: blur(24px) saturate(1.2);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-card);
+      transition: border-color var(--transition-smooth);
+    }
+    .glass:hover {
+      border-color: var(--border-hover);
+    }
+
+    /* ===== Search panel ===== */
+    .search-panel {
+      padding: 1.75rem;
+    }
+    .search-form {
+      display: grid;
+      grid-template-columns: 2fr 1.2fr 1.2fr auto;
+      gap: 0.75rem;
+      align-items: end;
+    }
+    @media (max-width: 640px) {
+      .search-form {
+        grid-template-columns: 1fr 1fr;
+      }
+      .search-form .field:first-child { grid-column: 1 / -1; }
+      .search-form .btn-fetch { grid-column: 1 / -1; }
+    }
+    .field label {
+      display: block;
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 0.4rem;
+    }
+    .field input {
+      width: 100%;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.65rem 0.85rem;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    }
+    .field input:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(100, 180, 255, 0.1);
+    }
+    .field input::placeholder {
+      color: var(--text-muted);
+    }
+    .field-ticker input {
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      font-size: 1rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    /* Fetch button */
+    .btn-fetch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      padding: 0.65rem 1.5rem;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+      color: #fff;
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      overflow: hidden;
+      transition: transform var(--transition-fast), box-shadow var(--transition-smooth), opacity var(--transition-fast);
+    }
+    .btn-fetch::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, transparent 30%, rgba(255,255,255,0.15) 50%, transparent 70%);
+      transform: translateX(-100%);
+      transition: transform 0.6s ease;
+    }
+    .btn-fetch:hover::before {
+      transform: translateX(100%);
+    }
+    .btn-fetch:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 24px var(--accent-glow);
+    }
+    .btn-fetch:active {
+      transform: translateY(0px) scale(0.98);
+    }
+    .btn-fetch:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+    .btn-fetch:disabled::before { display: none; }
+    .btn-icon {
+      font-size: 1rem;
+      line-height: 1;
+    }
+
+    /* ===== Progress ===== */
+    .progress-wrap {
+      margin-top: 1.25rem;
+      display: none;
+    }
+    .progress-wrap.active { display: block; }
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      margin-bottom: 0.5rem;
+    }
+    .progress-meta .msg {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .progress-spinner {
+      width: 12px; height: 12px;
+      border: 2px solid var(--border-subtle);
+      border-top-color: var(--accent-mid);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(99, 120, 180, 0.1);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 3px;
+      background: linear-gradient(90deg, var(--accent-start), var(--accent-end));
+      transition: width 0.4s ease-out;
+      position: relative;
+    }
+    .progress-fill::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.25) 50%, transparent 100%);
+      animation: shimmer 1.5s ease-in-out infinite;
+    }
+    @keyframes shimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+
+    /* ===== Filters bar ===== */
+    .filters {
+      display: none;
+      margin-top: 1rem;
+      gap: 0.75rem;
+      align-items: center;
+      flex-wrap: wrap;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .filters.active { display: flex; }
+    .filter-input {
+      flex: 1;
+      min-width: 180px;
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.55rem 0.85rem;
+      padding-left: 2.2rem;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.85rem;
+      outline: none;
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%235a6580' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85zm-5.44.83a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: 0.75rem center;
+    }
+    .filter-input:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(100, 180, 255, 0.1);
+    }
+    .filter-select {
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.55rem 0.85rem;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.85rem;
+      outline: none;
+      cursor: pointer;
+      transition: border-color var(--transition-fast);
+    }
+    .filter-select:focus {
+      border-color: var(--border-focus);
+    }
+    .result-count {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-left: auto;
+      white-space: nowrap;
+    }
+    .result-count strong {
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    /* ===== Results ===== */
+    .results-list {
+      list-style: none;
+      margin-top: 1rem;
+      max-height: 55vh;
+      overflow-y: auto;
+      padding-right: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    /* Custom scrollbar */
+    .results-list::-webkit-scrollbar { width: 6px; }
+    .results-list::-webkit-scrollbar-thumb {
+      background: rgba(99, 120, 180, 0.2);
+      border-radius: 3px;
+    }
+    .results-list::-webkit-scrollbar-thumb:hover {
+      background: rgba(99, 120, 180, 0.35);
+    }
+    .results-list::-webkit-scrollbar-track { background: transparent; }
+
+    /* Article card */
+    .article-card {
+      padding: 1rem 1.2rem;
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      transition: all var(--transition-smooth);
+      animation: card-in 0.35s ease-out both;
+    }
+    .article-card:hover {
+      border-color: var(--border-hover);
+      background: rgba(22, 30, 55, 0.6);
+      transform: translateX(4px);
+      box-shadow: -4px 0 20px rgba(99, 102, 241, 0.06);
+    }
+    @keyframes card-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .article-link {
+      color: var(--text-primary);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      line-height: 1.5;
+      display: block;
+      transition: color var(--transition-fast);
+    }
+    .article-link:hover {
+      color: var(--accent-mid);
+    }
+    .article-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-top: 0.55rem;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 100px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      border: 1px solid;
+    }
+    .badge-source {
+      background: rgba(99, 102, 241, 0.08);
+      border-color: rgba(99, 102, 241, 0.2);
+      color: var(--accent-mid);
+    }
+    .badge-date {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-muted);
+      font-weight: 500;
+      padding-left: 0;
+    }
+    .badge-scraper {
+      margin-left: auto;
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-muted);
+      opacity: 0.5;
+      font-weight: 400;
+      font-size: 0.65rem;
+      padding-right: 0;
+    }
+
+    /* ===== Empty state ===== */
+    .empty-state {
+      display: none;
+      text-align: center;
+      padding: 4rem 1rem;
+    }
+    .empty-state.active { display: block; }
+    .empty-icon {
+      font-size: 3rem;
+      margin-bottom: 1rem;
+      opacity: 0.3;
+    }
+    .empty-state h3 {
+      color: var(--text-secondary);
+      font-size: 1.1rem;
+      font-weight: 600;
+      margin-bottom: 0.4rem;
+    }
+    .empty-state p {
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+    .empty-state .accent {
+      color: var(--accent-mid);
+      font-weight: 600;
+    }
+
+    /* ===== Stats strip ===== */
+    .stats-strip {
+      display: none;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.75rem;
+      margin-top: 1.5rem;
+    }
+    .stats-strip.active {
+      display: grid;
+    }
+    .stat-card {
+      text-align: center;
+      padding: 1rem;
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+    }
+    .stat-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.5rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .stat-label {
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-top: 0.25rem;
+    }
+
+    /* ===== Tabs ===== */
+    .tabs-container {
+      margin-top: 1.5rem;
+    }
+    .tab-buttons {
+      display: flex;
+      gap: 0.5rem;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 0;
+    }
+    .tab-button {
+      padding: 0.85rem 1.25rem;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all var(--transition-smooth);
+      position: relative;
+    }
+    .tab-button:hover {
+      color: var(--text-primary);
+    }
+    .tab-button.active {
+      color: var(--accent-mid);
+      border-bottom-color: var(--accent-mid);
+    }
+    .tab-content {
+      display: none;
+      margin-top: 1.5rem;
+    }
+    .tab-content.active {
+      display: block;
+    }
+
+    /* ===== Charts container ===== */
+    .charts-container {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+    @media (max-width: 1024px) {
+      .charts-container {
+        grid-template-columns: 1fr;
+      }
+    }
+    .chart-panel {
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1.25rem;
+      min-height: 400px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .chart-panel.full-width {
+      grid-column: 1 / -1;
+    }
+    .chart-wrapper {
+      width: 100%;
+      height: 100%;
+    }
+    .loading-spinner {
+      display: inline-block;
+      width: 24px;
+      height: 24px;
+      border: 2px solid var(--border-subtle);
+      border-top-color: var(--accent-mid);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    /* ===== Footer ===== */
+    .footer {
+      text-align: center;
+      margin-top: 3rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      font-size: 0.75rem;
+    }
+    .footer a {
+      color: var(--accent-mid);
+      text-decoration: none;
+    }
+    .footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+
+<body>
+  <!-- Animated background -->
+  <div class="bg-mesh"><div class="bg-orb"></div></div>
+  <div class="bg-grid"></div>
+
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-icon">📈</div>
+      <h1>Stock News Analyzer</h1>
+      <p>Aggregate up to ~2 years of free, scraped news for any ticker.
+         Results are cached locally — repeat lookups are instant.</p>
+    </header>
+
+    <!-- Search panel -->
+    <section class="glass search-panel">
+      <form id="scrape-form" class="search-form">
+        <div class="field field-ticker">
+          <label for="ticker">Ticker Symbol</label>
+          <input id="ticker" name="ticker" required placeholder="AAPL"
+                 autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="start">From</label>
+          <input id="start" name="start" type="date" />
+        </div>
+        <div class="field">
+          <label for="end">To</label>
+          <input id="end" name="end" type="date" />
+        </div>
+        <button id="submit-btn" type="submit" class="btn-fetch">
+          <span class="btn-icon">⚡</span>
+          <span id="btn-text">Fetch</span>
+        </button>
+      </form>
+
+      <!-- Progress -->
+      <div id="progress-wrap" class="progress-wrap">
+        <div class="progress-meta">
+          <span class="msg">
+            <span class="progress-spinner"></span>
+            <span id="progress-msg">Working…</span>
+          </span>
+          <span id="progress-count"></span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-bar" class="progress-fill"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stats strip -->
+    <div id="stats-strip" class="stats-strip">
+      <div class="stat-card">
+        <div id="stat-total" class="stat-value">0</div>
+        <div class="stat-label">Articles</div>
+      </div>
+      <div class="stat-card">
+        <div id="stat-sources" class="stat-value">0</div>
+        <div class="stat-label">Sources</div>
+      </div>
+      <div class="stat-card">
+        <div id="stat-range" class="stat-value">—</div>
+        <div class="stat-label">Date Range</div>
+      </div>
+    </div>
+
+    <!-- Tabbed Interface -->
+    <div class="tabs-container">
+      <div class="tab-buttons">
+        <button id="tab-articles-btn" class="tab-button active" data-tab="articles">
+          📰 Raw Articles
+        </button>
+        <button id="tab-analytics-btn" class="tab-button" data-tab="analytics">
+          📊 Analytics Dashboard
+        </button>
+      </div>
+
+      <!-- Tab 1: Raw Articles -->
+      <div id="tab-articles" class="tab-content active glass">
+        <!-- Result filters -->
+        <section id="filters" class="filters">
+          <input id="filter-text" class="filter-input" placeholder="Search headlines…" />
+          <select id="filter-source" class="filter-select">
+            <option value="">All sources</option>
+          </select>
+          <span id="result-count" class="result-count"></span>
+        </section>
+
+        <!-- Results -->
+        <main>
+          <ul id="results" class="results-list"></ul>
+          <div id="empty-state" class="empty-state active">
+            <div class="empty-icon">🔍</div>
+            <h3>No articles yet</h3>
+            <p>Enter a ticker above and hit <span class="accent">Fetch</span> to get started.</p>
+          </div>
+        </main>
+      </div>
+
+      <!-- Tab 2: Analytics Dashboard -->
+      <div id="tab-analytics" class="tab-content glass">
+        <div id="analytics-loading" style="text-align: center; padding: 3rem 1rem;">
+          <div class="loading-spinner" style="display: inline-block; margin-right: 0.5rem;"></div>
+          <span>Loading analytics…</span>
+        </div>
+        <div id="analytics-content" style="display: none;">
+          <!-- Analytics Summary Stats -->
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.75rem; margin-bottom: 1.5rem;">
+            <div class="stat-card">
+              <div id="analytics-total" class="stat-value">0</div>
+              <div class="stat-label">Total Articles</div>
+            </div>
+            <div class="stat-card">
+              <div id="analytics-avg-sentiment" class="stat-value">0.00</div>
+              <div class="stat-label">Avg Sentiment</div>
+            </div>
+            <div class="stat-card">
+              <div id="analytics-sentiment-label" class="stat-value">—</div>
+              <div class="stat-label">Overall Tone</div>
+            </div>
+          </div>
+
+          <!-- Charts -->
+          <div class="charts-container">
+            <div class="chart-panel">
+              <div id="chart-sentiment" class="chart-wrapper"></div>
+            </div>
+            <div class="chart-panel">
+              <div id="chart-volume" class="chart-wrapper"></div>
+            </div>
+            <div class="chart-panel full-width">
+              <div id="chart-keywords" class="chart-wrapper"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+      Stock News Analyzer &middot; Self-hosted &middot; API docs at <a href="/docs">/docs</a>
+    </footer>
+  </div>
+
+  <script>
+    // ================================================================== //
+    // Vanilla-JS client — zero deps, zero build step. Includes analytics.
+    // ================================================================== //
+    const $ = (id) => document.getElementById(id);
+    const state = { all: [], ticker: "", polling: null, analytics: null };
+
+    // Default the date range to the last 2 years.
+    (function initDates() {
+      const today = new Date();
+      const twoYearsAgo = new Date();
+      twoYearsAgo.setFullYear(today.getFullYear() - 2);
+      $("end").value = today.toISOString().slice(0, 10);
+      $("start").value = twoYearsAgo.toISOString().slice(0, 10);
+    })();
+
+    // ===== Tab switching ===== 
+    document.querySelectorAll(".tab-button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const tabId = btn.getAttribute("data-tab");
+        
+        // Update active buttons
+        document.querySelectorAll(".tab-button").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        
+        // Update active content
+        document.querySelectorAll(".tab-content").forEach(content => {
+          content.classList.remove("active");
+        });
+        $(`tab-${tabId}`).classList.add("active");
+
+        // Load analytics if switching to analytics tab
+        if (tabId === "analytics" && state.ticker && !state.analytics) {
+          loadAnalytics();
+        }
+      });
+    });
+
+    function fmtDate(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (isNaN(d)) return "—";
+      return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    }
+
+    function shortRange(articles) {
+      const dates = articles.map(a => a.published_at).filter(Boolean).sort();
+      if (dates.length < 2) return "—";
+      const first = new Date(dates[0]);
+      const last = new Date(dates[dates.length - 1]);
+      const months = Math.round((last - first) / (1000 * 60 * 60 * 24 * 30));
+      if (months >= 12) return `${Math.round(months / 12)}y`;
+      return `${months}mo`;
+    }
+
+    function setBusy(busy) {
+      $("submit-btn").disabled = busy;
+      $("btn-text").textContent = busy ? "Working…" : "Fetch";
+      $("progress-wrap").classList.toggle("active", busy);
+    }
+
+    async function api(path, opts) {
+      const res = await fetch(path, opts);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `${res.status} ${res.statusText}`);
+      }
+      return res.json();
+    }
+
+    // --- Rendering ----------------------------------------------------- //
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function populateSourceFilter(articles) {
+      const sel = $("filter-source");
+      const chosen = sel.value;
+      const sources = [...new Set(articles.map((a) => a.source).filter(Boolean))].sort();
+      sel.innerHTML = '<option value="">All sources</option>' +
+        sources.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+      sel.value = chosen;
+    }
+
+    function updateStats(articles) {
+      const strip = $("stats-strip");
+      strip.classList.toggle("active", articles.length > 0);
+      $("stat-total").textContent = articles.length.toLocaleString();
+      $("stat-sources").textContent = new Set(articles.map(a => a.source).filter(Boolean)).size;
+      $("stat-range").textContent = shortRange(articles);
+    }
+
+    function render() {
+      const q = $("filter-text").value.trim().toLowerCase();
+      const src = $("filter-source").value;
+      const rows = state.all.filter((a) =>
+        (!q || a.headline.toLowerCase().includes(q)) &&
+        (!src || a.source === src)
+      );
+
+      $("result-count").innerHTML =
+        `<strong>${rows.length}</strong> of ${state.all.length} article(s)`;
+      $("empty-state").classList.toggle("active", state.all.length === 0);
+
+      $("results").innerHTML = rows.map((a, i) => `
+        <li class="article-card" style="animation-delay: ${Math.min(i * 0.03, 0.6)}s">
+          <a href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer"
+             class="article-link">${escapeHtml(a.headline)}</a>
+          <div class="article-meta">
+            <span class="badge badge-source">${escapeHtml(a.source || "Unknown")}</span>
+            <span class="badge badge-date">${fmtDate(a.published_at)}</span>
+            <span class="badge badge-scraper">${escapeHtml(a.scraper || "")}</span>
+          </div>
+        </li>`).join("");
+    }
+
+    async function loadNews() {
+      const start = $("start").value, end = $("end").value;
+      const params = new URLSearchParams();
+      if (start) params.set("start", start);
+      if (end) params.set("end", end);
+      const data = await api(`/api/news/${encodeURIComponent(state.ticker)}?${params}`);
+      state.all = data.articles;
+      state.analytics = null; // Reset analytics when new data is loaded
+      $("filters").classList.add("active");
+      populateSourceFilter(state.all);
+      updateStats(state.all);
+      render();
+    }
+
+    async function loadAnalytics() {
+      try {
+        $("analytics-loading").style.display = "block";
+        $("analytics-content").style.display = "none";
+
+        const start = $("start").value, end = $("end").value;
+        const params = new URLSearchParams();
+        if (start) params.set("start", start);
+        if (end) params.set("end", end);
+        
+        const data = await api(`/api/analytics/${encodeURIComponent(state.ticker)}?${params}`);
+        state.analytics = data;
+
+        // Update summary stats
+        $("analytics-total").textContent = data.total_articles.toLocaleString();
+        $("analytics-avg-sentiment").textContent = data.average_sentiment.toFixed(2);
+        
+        let tone = "Neutral";
+        if (data.average_sentiment > 0.1) tone = "Positive";
+        else if (data.average_sentiment < -0.1) tone = "Negative";
+        $("analytics-sentiment-label").textContent = tone;
+
+        // Render charts
+        if (data.sentiment_pie_chart) {
+          Plotly.newPlot("chart-sentiment", data.sentiment_pie_chart.data, data.sentiment_pie_chart.layout, { responsive: true });
+        }
+        if (data.volume_chart) {
+          Plotly.newPlot("chart-volume", data.volume_chart.data, data.volume_chart.layout, { responsive: true });
+        }
+        if (data.keywords_chart) {
+          Plotly.newPlot("chart-keywords", data.keywords_chart.data, data.keywords_chart.layout, { responsive: true });
+        }
+
+        $("analytics-loading").style.display = "none";
+        $("analytics-content").style.display = "block";
+      } catch (err) {
+        $("analytics-loading").innerHTML = `<div style="color: var(--red); text-align: center;">Error loading analytics: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    // --- Job polling --------------------------------------------------- //
+    function poll(jobId) {
+      clearInterval(state.polling);
+      state.polling = setInterval(async () => {
+        try {
+          const job = await api(`/api/jobs/${jobId}`);
+          const pct = job.total ? Math.round((job.progress / job.total) * 100) : 100;
+          $("progress-bar").style.width = pct + "%";
+          $("progress-msg").textContent = job.message || "Working…";
+          $("progress-count").textContent =
+            job.total ? `${job.progress}/${job.total} · +${job.new_articles} new` : "";
+
+          if (job.status === "done" || job.status === "error") {
+            clearInterval(state.polling);
+            setBusy(false);
+            if (job.status === "error") {
+              $("progress-msg").textContent = "Error: " + (job.error || "unknown");
+            }
+            await loadNews();
+          }
+        } catch (err) {
+          clearInterval(state.polling);
+          setBusy(false);
+          $("progress-msg").textContent = "Error: " + err.message;
+        }
+      }, 1200);
+    }
+
+    // --- Events -------------------------------------------------------- //
+    $("scrape-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      state.ticker = $("ticker").value.trim().toUpperCase();
+      if (!state.ticker) return;
+
+      setBusy(true);
+      $("progress-bar").style.width = "0%";
+      $("progress-msg").textContent = "Checking cache & starting scrape…";
+      $("progress-count").textContent = "";
+
+      try {
+        await loadNews(); // show cached results immediately
+        const job = await api("/api/scrape", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ticker: state.ticker,
+            start_date: $("start").value || null,
+            end_date: $("end").value || null,
+          }),
+        });
+        poll(job.job_id);
+      } catch (err) {
+        setBusy(false);
+        $("progress-msg").textContent = "Error: " + err.message;
+      }
+    });
+
+    $("filter-text").addEventListener("input", render);
+    $("filter-source").addEventListener("change", render);
+  </script>
+</body>
+</html>
